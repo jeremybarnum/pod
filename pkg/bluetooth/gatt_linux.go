@@ -120,11 +120,13 @@ func NewGattRadio(b *Ble, podId []byte) (Radio, error) {
 
 func (r *gattRadio) advertise() error {
 	r.advertMtx.Lock()
-	podId, state := r.podId, r.state
+	podId := r.podId
 	r.advertMtx.Unlock()
-	// paypal/gatt advertises no manufacturer data.
+	// paypal/gatt advertises no manufacturer data. The state is left out: the Pi's onboard
+	// chip refuses to advertise a fault or alert status (HCI 0x200a returns 0x0C), and the
+	// app learns of both from the pod's next answer anyway.
 	var uuids []gatt.UUID
-	for _, u := range AdvertisedServices(podId, state) {
+	for _, u := range AdvertisedServices(podId, AdvertState{}) {
 		uuids = append(uuids, gatt.UUID16(u))
 	}
 	return r.device.AdvertiseNameAndServices(AdvertisedName, uuids)
@@ -143,18 +145,11 @@ func (r *gattRadio) Advertise(podId []byte) error {
 }
 
 func (r *gattRadio) AdvertiseState(state AdvertState) error {
+	// Recorded only: re-advertising takes the pod off the air on the Pi's chip (see advertise).
 	r.advertMtx.Lock()
-	changed := r.state != state
 	r.state = state
 	r.advertMtx.Unlock()
-	if !changed {
-		return nil
-	}
-	err := r.advertise()
-	if err != nil {
-		log.Infof("pkg bluetooth; could not re-advertise: %s", err)
-	}
-	return err
+	return nil
 }
 
 func (r *gattRadio) NotifyCmd(packet Packet) error {
