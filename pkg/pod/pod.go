@@ -3,6 +3,7 @@ package pod
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"sync"
 	"time"
 
@@ -885,6 +886,34 @@ func (p *Pod) SetActiveTime(newVal int) {
 	p.state.Save()
 	p.takeSnapshot()
 	p.mtx.Unlock()
+}
+
+// exitEmulator ends the process; a test replaces it.
+var exitEmulator = func(code int) { log.Exit(code) }
+
+// NewPod retires this pod, as taking a new one out of its box. The state file is set aside
+// under a dated name and the emulator exits. Started again with -fresh it is a new pod, not
+// yet paired; the Pi's service script does that by itself when the state file is gone.
+// The app is not told: it still holds the retired pod until the pod is discarded there.
+func (p *Pod) NewPod() (string, error) {
+	p.mtx.Lock()
+	defer p.mtx.Unlock()
+	current := p.state.Filename
+	retired := current + ".retired-" + time.Now().Format("20060102-150405")
+	if err := os.Rename(current, retired); err != nil {
+		if !os.IsNotExist(err) {
+			return "", err
+		}
+		retired = "" // never saved: a new pod already
+	}
+	// Nothing is saved from here to the exit, so the pod does not come back at the next start.
+	p.state.retired = true
+	log.Infof("pkg pod; New pod asked for on the control panel: this pod's state is set aside (%s). Start with -fresh for the new pod", retired)
+	go func() {
+		time.Sleep(500 * time.Millisecond) // let the control panel have its answer
+		exitEmulator(0)
+	}()
+	return retired, nil
 }
 
 // SlowNextCommand holds the next state-changing command for d before the pod acts on it.
