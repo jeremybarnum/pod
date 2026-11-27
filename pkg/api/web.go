@@ -115,6 +115,14 @@ const indexHTML = `<!doctype html>
     </div>
   </section>
 
+  <section class="card" aria-labelledby="h-new">
+    <h2 id="h-new">New pod</h2>
+    <div class="actions" style="margin-top:0">
+      <button class="danger" id="newPod">Start a new pod</button>
+    </div>
+    <div class="muted" style="margin-top:8px">Sets this pod aside and restarts the simulator as a new pod, not yet paired, ready for the app to pair. The app is not told: it keeps the old pod until that pod is discarded there. Deactivating the pod in the app does the same and tells the app. Where nothing restarts the simulator, start it again with -fresh.</div>
+  </section>
+
   <section class="card" aria-labelledby="h-crash">
     <h2 id="h-crash">Unacknowledged command</h2>
     <div class="actions" style="margin-top:0">
@@ -296,6 +304,10 @@ $('faultSet').onclick = ()=>{ const c=+$('faultIn').value;
   if(confirm('Fault the pod with '+hex(c)+' — '+faultName(c)+'? A faulted pod stops delivery and must be replaced.'))
     send({command:'setFault', value:c}, 'Fault triggered'); };
 $('faultClear').onclick = ()=>send({command:'setFault', value:0}, 'Fault cleared');
+$('newPod').onclick = ()=>{
+  const which = last.id ? 'pod '+last.id : 'this pod';
+  if(confirm('Start a new pod? '+which+' is set aside and cannot be reached again. The app is not told: discard its pod there.'))
+    send({command:'newPod'}, 'New pod starting: the simulator restarts'); };
 $('crashBefore').onclick = ()=>send({command:'crashNextCommand', beforeProcessing:true}, 'Armed');
 $('crashAfter').onclick = ()=>send({command:'crashNextCommand', beforeProcessing:false}, 'Armed');
 

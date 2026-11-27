@@ -1,6 +1,7 @@
 package pod
 
 import (
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -81,5 +82,71 @@ func TestAGarbledSessionMessageHangsUp(t *testing.T) {
 	case <-toPhone.hungUp:
 	case <-time.After(2 * time.Second):
 		t.Fatal("the pod did not hang up")
+	}
+}
+
+// A new pod from the control panel: the pod's state is set aside, nothing brings it back, and
+// the emulator exits so that it can be started again as a new pod.
+func TestNewPodSetsTheStateAsideAndExits(t *testing.T) {
+	exited := make(chan int, 1)
+	was := exitEmulator
+	exitEmulator = func(code int) { exited <- code }
+	defer func() { exitEmulator = was }()
+
+	file := filepath.Join(t.TempDir(), "state.toml")
+	state := NewFreshState(file)
+	state.LTK = make([]byte, 16)
+	state.Id = []byte{0x17, 0x81, 0xC7, 0xB6}
+	if err := state.Save(); err != nil {
+		t.Fatal(err)
+	}
+	p := New(newBle(t, &radio{}), state)
+
+	retired, err := p.NewPod()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(file); !os.IsNotExist(err) {
+		t.Fatalf("the state file is still there (%v)", err)
+	}
+	kept, err := NewState(retired)
+	if err != nil {
+		t.Fatalf("the retired state cannot be read: %v", err)
+	}
+	if string(kept.Id) != string(state.Id) {
+		t.Fatalf("the retired state is pod %x, want %x", kept.Id, state.Id)
+	}
+
+	p.SetReservoir(40) // saves the state, as any command does
+	if _, err := os.Stat(file); !os.IsNotExist(err) {
+		t.Fatalf("a later save brought the state file back (%v)", err)
+	}
+
+	select {
+	case code := <-exited:
+		if code != 0 {
+			t.Fatalf("exit code %d, want 0", code)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the emulator did not exit")
+	}
+}
+
+// A pod never saved is a new pod already: nothing to set aside, the emulator still restarts.
+func TestNewPodWithNoStateFileStillExits(t *testing.T) {
+	exited := make(chan int, 1)
+	was := exitEmulator
+	exitEmulator = func(code int) { exited <- code }
+	defer func() { exitEmulator = was }()
+
+	p := New(newBle(t, &radio{}), NewFreshState(filepath.Join(t.TempDir(), "state.toml")))
+	retired, err := p.NewPod()
+	if err != nil || retired != "" {
+		t.Fatalf("got %q, %v; want nothing set aside and no error", retired, err)
+	}
+	select {
+	case <-exited:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the emulator did not exit")
 	}
 }
