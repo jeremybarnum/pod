@@ -120,19 +120,24 @@ func NewGattRadio(b *Ble, podId []byte) (Radio, error) {
 
 func (r *gattRadio) advertise() error {
 	r.advertMtx.Lock()
-	podId := r.podId
+	podId, state := r.podId, r.state
 	r.advertMtx.Unlock()
-	// paypal/gatt advertises no manufacturer data. The state is left out: the Pi's onboard
-	// chip refuses to advertise a fault or alert status (HCI 0x200a returns 0x0C), and the
-	// app learns of both from the pod's next answer anyway.
+	// paypal/gatt advertises no manufacturer data, so the state rides the 2nd service UUID only.
 	var uuids []gatt.UUID
-	for _, u := range AdvertisedServices(podId, AdvertState{}) {
+	for _, u := range AdvertisedServices(podId, state) {
 		uuids = append(uuids, gatt.UUID16(u))
+	}
+	// paypal/gatt's Advertise ends with LE Set Advertising Enable, which Bluetooth 4.0 chips refuse
+	// with Command Disallowed (HCI 0x200a -> 0x0C) while advertising is already on: switch it off
+	// first. While a phone is connected the chip is not advertising and gatt skips the enable; the
+	// new data goes on the air at the disconnect.
+	if err := r.device.StopAdvertising(); err != nil {
+		log.Tracef("pkg bluetooth; stop advertising before a change: %s", err)
 	}
 	return r.device.AdvertiseNameAndServices(AdvertisedName, uuids)
 }
 
-// Advertise updates the advertisement; paypal/gatt needs no StopAdvertising first.
+// Advertise updates the advertisement with the pod id.
 func (r *gattRadio) Advertise(podId []byte) error {
 	r.advertMtx.Lock()
 	r.podId = podId
@@ -145,11 +150,19 @@ func (r *gattRadio) Advertise(podId []byte) error {
 }
 
 func (r *gattRadio) AdvertiseState(state AdvertState) error {
-	// Recorded only: re-advertising takes the pod off the air on the Pi's chip (see advertise).
 	r.advertMtx.Lock()
+	changed := r.state != state
 	r.state = state
 	r.advertMtx.Unlock()
-	return nil
+	if !changed {
+		return nil
+	}
+	log.Infof("pkg bluetooth; advertising status %04X (fault 0x%02x, alerts 0x%02x)", state.status(), state.Fault, state.Alerts)
+	err := r.advertise()
+	if err != nil {
+		log.Infof("pkg bluetooth; could not re-advertise: %s", err)
+	}
+	return err
 }
 
 func (r *gattRadio) NotifyCmd(packet Packet) error {
