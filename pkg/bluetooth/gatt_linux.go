@@ -118,14 +118,32 @@ func NewGattRadio(b *Ble, podId []byte) (Radio, error) {
 	return r, nil
 }
 
+// insuletCompanyID is the Bluetooth company ID a real DASH pod puts on its manufacturer data.
+const insuletCompanyID = 0x0360
+
 func (r *gattRadio) advertise() error {
 	r.advertMtx.Lock()
 	podId, state := r.podId, r.state
 	r.advertMtx.Unlock()
-	// paypal/gatt advertises no manufacturer data, so the state rides the 2nd service UUID only.
 	var uuids []gatt.UUID
 	for _, u := range AdvertisedServices(podId, state) {
 		uuids = append(uuids, gatt.UUID16(u))
+	}
+	// The flags and the nine service UUIDs fill the advertisement (23 of 31 bytes), so the
+	// manufacturer data, which carries the status word OmnipodKit reads a fault from, goes in the
+	// scan response (27 bytes). That leaves no room for the name there: the pod's name is served
+	// over GATT once connected. Real pods use Insulet's company ID; Apple's (as in the Simulator's
+	// copy) would make iOS treat the data as an iBeacon and hide it.
+	adv := &gatt.AdvPacket{}
+	adv.AppendFlags(0x02 | 0x04) // LE general discoverable, BR/EDR not supported
+	adv.AppendUUIDFit(uuids)
+	scan := &gatt.AdvPacket{}
+	scan.AppendManufacturerData(insuletCompanyID, state.ManufacturerData()[2:])
+	if err := r.device.Option(gatt.LnxSetScanResponseData(&cmd.LESetScanResponseData{
+		ScanResponseDataLength: uint8(scan.Len()),
+		ScanResponseData:       scan.Bytes(),
+	})); err != nil {
+		return err
 	}
 	// paypal/gatt's Advertise ends with LE Set Advertising Enable, which Bluetooth 4.0 chips refuse
 	// with Command Disallowed (HCI 0x200a -> 0x0C) while advertising is already on: switch it off
@@ -134,7 +152,7 @@ func (r *gattRadio) advertise() error {
 	if err := r.device.StopAdvertising(); err != nil {
 		log.Tracef("pkg bluetooth; stop advertising before a change: %s", err)
 	}
-	return r.device.AdvertiseNameAndServices(AdvertisedName, uuids)
+	return r.device.Advertise(adv)
 }
 
 // Advertise updates the advertisement with the pod id.
